@@ -21,9 +21,12 @@ const WEATHER_API_DEFAULT = 'https://api.open-meteo.com/v1/forecast';
 const AIR_API = 'https://air-quality-api.open-meteo.com/v1/air-quality';
 
 const FORECAST_DAYS = 16;
-const CONCURRENCY = 4;          // 请求量翻倍（每城 2 个天气源），并发相应压低以躲限流
+const CONCURRENCY = 3;          // 每城 3 个请求（CMA+forecast+air），压低并发躲 429 限流
 const RETRIES = 5;
-const BATCH_INTERVAL_MS = 1200; // 每批之间留间隔，避免持续打爆免费额度
+const BATCH_INTERVAL_MS = 2000; // 每批之间留间隔，避免持续打爆免费额度
+const RESCUE_CONCURRENCY = 2;   // 失败城市二次补抓：更低并发、更慢节奏
+const RESCUE_INTERVAL_MS = 2500;
+const RESCUE_ROUNDS = 2;        // 主循环结束后最多再补抓两轮
 
 const DAILY_FIELDS_CMA = 'weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant,wind_gusts_10m_max';
 // 默认模型额外支持降水概率，比 CMA 的「按降水量估算」可靠得多
@@ -44,20 +47,6 @@ function wmoToWeather(code) {
     95: '雷阵雨', 96: '雷阵雨伴冰雹', 99: '雷阵雨伴大冰雹'
   };
   return map[code] || null;
-}
-function getWeatherIcon(text) {
-  if (!text) return '';
-  if (text.indexOf('晴') !== -1) return '☀️';
-  if (text.indexOf('多云') !== -1) return '⛅';
-  if (text.indexOf('阴') !== -1) return '☁️';
-  if (text.indexOf('小雨') !== -1 || text.indexOf('阵雨') !== -1 || text.indexOf('冻雨') !== -1) return '🌦️';
-  if (text.indexOf('大雨') !== -1 || text.indexOf('暴雨') !== -1 || text.indexOf('中雨') !== -1) return '🌧️';
-  if (text.indexOf('雷') !== -1) return '⛈️';
-  if (text.indexOf('雪') !== -1) return '❄️';
-  if (text.indexOf('雾') !== -1) return '🌫️';
-  if (text.indexOf('霾') !== -1) return '😷';
-  if (text.indexOf('沙') !== -1 || text.indexOf('尘') !== -1) return '🏜️';
-  return '🌤️';
 }
 function windScaleOf(speed) {
   if (speed >= 61.9) return 8;
@@ -86,6 +75,12 @@ function ri(v) {
 function sleep(ms) {
   return new Promise(function (res) { setTimeout(res, ms); });
 }
+// 限流 429 用更长的指数退避（5s→10s→20s→40s→60s），普通错误保持较短退避
+function backoffMs(attempt, rateLimited) {
+  const base = Math.pow(2, attempt) * (rateLimited ? 5000 : 1000);
+  const cap = rateLimited ? 60000 : 20000;
+  return Math.min(cap, base) * (0.5 + Math.random() * 0.5);
+}
 
 // 按北京时间取「今天」的 YYYY-MM-DD（避免 UTC 跑批时算成前一天）
 function todayStrShanghai() {
@@ -113,7 +108,13 @@ function targetDates() {
 }
 
 function httpGet(url) {
-  return fetch(url, { signal: AbortSignal.timeout(20000) }).then(function (r) {
+  return fetch(url, { signal: AbortSignal.timeout(25000) }).then(function (r) {
+    if (r.status === 429) {
+      // 免费层限流：显式标记，交由退避逻辑拉长等待时间
+      const err = new Error('HTTP 429 限流');
+      err.rateLimited = true;
+      throw err;
+    }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   });
@@ -126,12 +127,20 @@ function buildUrl(base, lat, lng, dailyFields) {
     '&timezone=Asia/Shanghai&forecast_days=' + FORECAST_DAYS;
 }
 
-// 同时拉两个模型；任一失败不影响另一个（返回 null 由合并逻辑处理）
+// 同时拉两个模型；任一失败不影响另一个。
+// 关键：把异常对象一并带回（而不是吞成 null），让上层能识别 429 限流并触发退避重试。
 function fetchWeather(lat, lng) {
   return Promise.all([
-    httpGet(buildUrl(WEATHER_API_CMA, lat, lng, DAILY_FIELDS_CMA)).catch(function () { return null; }),
-    httpGet(buildUrl(WEATHER_API_DEFAULT, lat, lng, DAILY_FIELDS_DEFAULT)).catch(function () { return null; })
-  ]).then(function (r) { return { cma: r[0], def: r[1] }; });
+    httpGet(buildUrl(WEATHER_API_CMA, lat, lng, DAILY_FIELDS_CMA)).catch(function (e) { return { error: e }; }),
+    httpGet(buildUrl(WEATHER_API_DEFAULT, lat, lng, DAILY_FIELDS_DEFAULT)).catch(function (e) { return { error: e }; })
+  ]).then(function (r) {
+    const errs = [r[0] && r[0].error, r[1] && r[1].error].filter(Boolean);
+    return {
+      cma: (r[0] && !r[0].error) ? r[0] : null,
+      def: (r[1] && !r[1].error) ? r[1] : null,
+      errors: errs
+    };
+  });
 }
 function fetchAir(lat, lng) {
   const url = AIR_API + '?latitude=' + lat + '&longitude=' + lng +
@@ -183,7 +192,7 @@ function parseWeather(cmaData, defData) {
       return {
         date: date, valid: false, source: 'none', text: null,
         tempMax: null, tempMin: null, temp: null, feelsLike: null,
-        humidity: humidity, windDir: null, windScale: '--', precipProb: null, icon: ''
+        humidity: humidity, windDir: null, windScale: '--', precipProb: null
       };
     }
 
@@ -212,8 +221,7 @@ function parseWeather(cmaData, defData) {
       humidity: humidity,
       windDir: windDirOf(pick.windDirDeg),
       windScale: String(windScaleOf(pick.windSpeedMax)),
-      precipProb: precipProb,
-      icon: getWeatherIcon(text)
+      precipProb: precipProb
     };
   });
 
@@ -231,7 +239,12 @@ function parseAir(data) {
 
 async function buildOne(city) {
   const [sources, a] = await Promise.all([fetchWeather(city.lat, city.lng), fetchAir(city.lat, city.lng)]);
-  if (!sources.cma && !sources.def) return { weather: null, air: parseAir(a) };
+  if (!sources.cma && !sources.def) {
+    // 两个模型都没响应：抛错以进入退避重试（此前直接返回 null 导致整城跳过重试）
+    const err = new Error('两个天气模型均无响应: ' + sources.errors.map(function (e) { return e.message; }).join('; '));
+    err.rateLimited = sources.errors.some(function (e) { return e.rateLimited; });
+    throw err;
+  }
   return { weather: parseWeather(sources.cma, sources.def), air: parseAir(a) };
 }
 
@@ -241,49 +254,64 @@ async function run() {
   let ok = 0, fail = 0;
   let validSum = 0, cmaSum = 0, cityCount = 0;
 
-  for (let i = 0; i < cities.length; i += CONCURRENCY) {
-    const batch = cities.slice(i, i + CONCURRENCY);
-    const settled = await Promise.all(batch.map(async function (city) {
-      let attempt = 0;
-      while (true) {
-        try {
-          const r = await buildOne(city);
-          if (!r.weather || !r.weather.days.length) return { city: city, ok: false, err: '无有效天气数据' };
-          return { city: city, ok: true, weather: r.weather, air: r.air };
-        } catch (e) {
-          attempt++;
-          if (attempt >= RETRIES) return { city: city, ok: false, err: e.message };
-          // 指数退避 + 抖动，避免整批同时重试再次打爆限流
-          const backoff = Math.min(20000, Math.pow(2, attempt) * 1000) * (0.5 + Math.random() * 0.5);
-          await sleep(backoff);
+  // 一轮扫批：返回本轮仍失败的城市，供后续低并发补抓
+  async function sweep(list, concurrency, gapMs, label) {
+    const failed = [];
+    for (let i = 0; i < list.length; i += concurrency) {
+      const batch = list.slice(i, i + concurrency);
+      const settled = await Promise.all(batch.map(async function (city) {
+        let attempt = 0;
+        while (true) {
+          try {
+            const r = await buildOne(city);
+            if (!r.weather || !r.weather.days.length) throw new Error('无有效天气数据');
+            return { city: city, ok: true, weather: r.weather, air: r.air };
+          } catch (e) {
+            attempt++;
+            if (attempt >= RETRIES) return { city: city, ok: false, err: e.message };
+            // 429 限流走更长退避，普通错误保持较短退避；抖动避免整批同时重试
+            await sleep(backoffMs(attempt, e.rateLimited));
+          }
         }
-      }
-    }));
+      }));
 
-    settled.forEach(function (s) {
-      if (s.ok) {
-        ok++;
-        cityCount++;
-        validSum += s.weather.validDays;
-        cmaSum += s.weather.cmaDays;
-        result.cities[s.city.lat + ',' + s.city.lng] = {
-          name: s.city.name,
-          province: s.city.province,
-          lat: s.city.lat,
-          lng: s.city.lng,
-          validDays: s.weather.validDays,
-          weather: s.weather.days,
-          air: s.air
-        };
-      } else {
-        fail++;
-        console.warn('失败:', s.city.name, s.err || '空数据');
-      }
-    });
+      settled.forEach(function (s) {
+        if (s.ok) {
+          ok++;
+          cityCount++;
+          validSum += s.weather.validDays;
+          cmaSum += s.weather.cmaDays;
+          result.cities[s.city.lat + ',' + s.city.lng] = {
+            name: s.city.name,
+            province: s.city.province,
+            lat: s.city.lat,
+            lng: s.city.lng,
+            validDays: s.weather.validDays,
+            weather: s.weather.days,
+            air: s.air
+          };
+        } else {
+          fail++;
+          failed.push(s.city);
+          console.warn('失败:', s.city.name, s.err || '空数据');
+        }
+      });
 
-    console.log('进度 ' + Math.min(i + CONCURRENCY, cities.length) + '/' + cities.length + ' (成功' + ok + '/失败' + fail + ')');
-    if (i + CONCURRENCY < cities.length) await sleep(BATCH_INTERVAL_MS);
+      console.log(label + ' 进度 ' + Math.min(i + concurrency, list.length) + '/' + list.length
+        + ' (累计成功' + ok + '/失败' + fail + ')');
+      if (i + concurrency < list.length) await sleep(gapMs);
+    }
+    return failed;
   }
+
+  // 主轮：全量城市，温和并发
+  let pending = await sweep(cities, CONCURRENCY, BATCH_INTERVAL_MS, '主轮');
+  // 补抓轮：对失败城市以更低并发、更长间隔重试，救回限流抖动导致的漏城
+  for (let round = 1; round <= RESCUE_ROUNDS && pending.length; round++) {
+    console.log('开始补抓第 ' + round + ' 轮，待补 ' + pending.length + ' 城...');
+    pending = await sweep(pending, RESCUE_CONCURRENCY, RESCUE_INTERVAL_MS, '补抓' + round);
+  }
+  fail = cities.length - ok; // 补抓轮会重复计失败次数，以最终成功数为准
 
   const now = new Date();
   const today = todayStrShanghai();
