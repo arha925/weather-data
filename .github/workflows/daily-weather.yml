@@ -21,25 +21,23 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 生成 weather.json
-        run: node fetchWeather.js weather.json
+      - name: 生成 weather.json 与按日期分片
+        run: |
+          node fetchWeather.js weather.json
+          # 按日期分片：每天一个新路径，绕开 jsDelivr 对 @main 的 12 小时边缘缓存
+          TODAY=$(TZ=Asia/Shanghai date +%Y%m%d)
+          mkdir -p daily
+          cp weather.json "daily/weather-${TODAY}.json"
 
       - name: 提交更新
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: 'chore: daily weather update'
-          file_pattern: 'weather.json'
+          file_pattern: 'weather.json daily/weather-*.json'
 
-      # jsDelivr 对 @main 分支别名的边缘缓存长达 12 小时，
-      # 不主动清除的话，小程序全天读到的可能都是昨天的数据。
-      - name: 清除 jsDelivr 缓存
+      # purge 仅作补充（有频率限制），客户端优先读按日期分片，不依赖缓存清除是否成功
+      - name: 清除 weather.json 的 jsDelivr 缓存
         run: |
           echo "purge CDN cache..."
           curl -s "https://purge.jsdelivr.net/gh/arha925/weather-data@main/weather.json"
-          echo ""
-          echo "等待 CDN 回源..."
-          sleep 15
-          echo "验证线上数据日期:"
-          curl -s "https://cdn.jsdelivr.net/gh/arha925/weather-data@main/weather.json" \
-            | head -c 200
           echo ""
