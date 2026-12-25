@@ -245,7 +245,16 @@ async function buildOne(city) {
     err.rateLimited = sources.errors.some(function (e) { return e.rateLimited; });
     throw err;
   }
-  return { weather: parseWeather(sources.cma, sources.def), air: parseAir(a) };
+  const weather = parseWeather(sources.cma, sources.def);
+  // 有模型请求失败且 16 天未补齐时，视为不完整并进入退避重试/补抓，
+  // 避免只剩 CMA 的 5 天就被当成成功（康定、泰山曾因此漏掉后 11 天）
+  if (weather.validDays < FORECAST_DAYS && sources.errors.length) {
+    const err = new Error('预报不完整 ' + weather.validDays + '/' + FORECAST_DAYS + ': ' +
+      sources.errors.map(function (e) { return e.message; }).join('; '));
+    err.rateLimited = sources.errors.some(function (e) { return e.rateLimited; });
+    throw err;
+  }
+  return { weather: weather, air: parseAir(a) };
 }
 
 async function run() {
