@@ -1,4 +1,4 @@
-// 晴天才旅行 · 每日天气数据生成脚本（方案1：GitHub + jsDelivr 免费共享缓存）
+// 晴天出发 · 每日天气数据生成脚本（方案1：GitHub + jsDelivr 免费共享缓存）
 // 作用：每天由 GitHub Actions 定时运行，抓取 431 城天气 + 空气质量，
 //       生成 weather.json 并提交；小程序经 jsDelivr CDN 读取。
 // 本地运行：node fetchWeather.js [输出路径，默认 ./weather.json]

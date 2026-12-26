@@ -63,12 +63,12 @@ h1{font-size:46px;font-weight:800;color:#7C2D12;line-height:1.25;margin-top:10px
 .ft b{display:block;font-size:19px;color:#7C2D12;margin-bottom:6px}
 .ft span{display:block;font-size:13px;color:#9CA3AF;line-height:1.6}
 </style></head><body>
-<div class="hero"><div class="brand"><img src="../images/logo.png"><div><b>晴天才旅行</b><span>找到最适合出游的城市</span></div><div class="date">${esc(md)} · 每日更新</div></div>
+<div class="hero"><div class="brand"><img src="../images/logo.png"><div><b>晴天出发</b><span>找到最适合出游的城市</span></div><div class="date">${esc(md)} · 每日更新</div></div>
 <div class="kicker">FUTURE 15 DAYS · ${payload.total || 431} CITIES</div>
 <h1>未来15天<br>去哪儿天气最好？</h1>
 <div class="win"><div><div class="wn">${esc(champ.name)}</div><div class="wp">${esc(champ.province)} · ${champ.sunnyDays}天晴好 · ${tempRange(champ)}</div></div><div class="ws"><b>${Math.round(champ.score)}</b><span>NO.1 推荐指数</span></div></div></div>
 <div class="body"><div class="tt">本周紧随其后</div>${rest}</div>
-<div class="foot"><img class="code" src="../images/minicode.png"><div class="ft"><b>长按识别 · 查看未来15天完整推荐</b><span>晴天才旅行小程序 · 天气数据每日 06:00 更新</span></div></div>
+<div class="foot"><img class="code" src="../images/minicode.png"><div class="ft"><b>长按识别 · 查看未来15天完整推荐</b><span>晴天出发小程序 · 天气数据每日 06:00 更新</span></div></div>
 </body></html>`;
 }
 
