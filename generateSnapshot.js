@@ -28,7 +28,7 @@ function buildHtml(payload, top, dateStr) {
   const rest = top.slice(1).map(function (c, i) {
     return '<div class="row"><span class="rk">' + (i + 2) + '</span><b>' + esc(c.name) + '</b>'
       + '<em>' + esc(c.province) + '</em><span class="rm">' + c.sunnyDays + '天晴好</span>'
-      + '<span class="rs">' + c.score.toFixed(1) + '</span></div>';
+      + '<span class="rs">' + Math.round(c.score) + '</span></div>';
   }).join('');
 
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
@@ -66,7 +66,7 @@ h1{font-size:46px;font-weight:800;color:#7C2D12;line-height:1.25;margin-top:10px
 <div class="hero"><div class="brand"><img src="../images/logo.png"><div><b>晴天才旅行</b><span>找到最适合出游的城市</span></div><div class="date">${esc(md)} · 每日更新</div></div>
 <div class="kicker">FUTURE 15 DAYS · ${payload.total || 431} CITIES</div>
 <h1>未来15天<br>去哪儿天气最好？</h1>
-<div class="win"><div><div class="wn">${esc(champ.name)}</div><div class="wp">${esc(champ.province)} · ${champ.sunnyDays}天晴好 · ${tempRange(champ)}</div></div><div class="ws"><b>${champ.score.toFixed(1)}</b><span>NO.1 推荐指数</span></div></div></div>
+<div class="win"><div><div class="wn">${esc(champ.name)}</div><div class="wp">${esc(champ.province)} · ${champ.sunnyDays}天晴好 · ${tempRange(champ)}</div></div><div class="ws"><b>${Math.round(champ.score)}</b><span>NO.1 推荐指数</span></div></div></div>
 <div class="body"><div class="tt">本周紧随其后</div>${rest}</div>
 <div class="foot"><img class="code" src="../images/minicode.png"><div class="ft"><b>长按识别 · 查看未来15天完整推荐</b><span>晴天才旅行小程序 · 天气数据每日 06:00 更新</span></div></div>
 </body></html>`;
@@ -82,7 +82,7 @@ function main() {
   const htmlPath = path.join(OUT_DIR, dateStr + '.html');
   fs.writeFileSync(htmlPath, buildHtml(payload, top, dateStr), 'utf8');
   console.log('已写出 ' + htmlPath);
-  console.log('TOP5:', top.map(function (c) { return c.name + ' ' + c.score.toFixed(1); }).join(' / '));
+  console.log('TOP5:', top.map(function (c) { return c.name + ' ' + Math.round(c.score); }).join(' / '));
 }
 
 main();

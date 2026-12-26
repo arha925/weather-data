@@ -86,7 +86,7 @@ function rankFuture15Days(payload, limit) {
     list.push({
       name: e.name,
       province: e.province,
-      score: Math.round(sum / days.length * 10) / 10,
+      score: Math.round(sum / days.length),
       scoredDays: days.length,
       sunnyDays: sunny,
       aqi: aqi,
