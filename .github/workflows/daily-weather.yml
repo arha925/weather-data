@@ -21,24 +21,40 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 生成 weather.json 与按日期分片
-        run: |
-          node fetchWeather.js weather.json
-          # 按日期分片：每天一个新路径，绕开 jsDelivr 对 @main 的 12 小时边缘缓存
-          TODAY=$(TZ=Asia/Shanghai date +%Y%m%d)
-          mkdir -p daily
-          cp weather.json "daily/weather-${TODAY}.json"
+      - name: 抓取当天 431 城天气
+        run: node fetchWeather.js weather.json
 
-      - name: 归档年度天气元数据
+      - name: 增量归档年度天气元数据
         run: node archiveStats.js
+
+      - name: 生成未来15天推荐快照 HTML
+        run: node generateSnapshot.js
+
+      - name: 安装中文字体
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+
+      - name: 安装 Chrome
+        uses: browser-actions/setup-chrome@v1
+        id: setup-chrome
+
+      - name: 渲染每日推荐快照 PNG
+        run: |
+          TODAY=$(TZ=Asia/Shanghai date +%Y-%m-%d)
+          "${{ steps.setup-chrome.outputs.chrome-path }}" \
+            --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
+            --window-size=690,1220 \
+            --screenshot="snapshots/${TODAY}.png" \
+            "file://$(pwd)/snapshots/${TODAY}.html"
 
       - name: 提交更新
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: 'chore: daily weather update'
-          file_pattern: 'weather.json daily/weather-*.json meta/annual-*.json'
+          file_pattern: 'weather.json meta/annual-*.json snapshots/*.png'
 
-      # purge 仅作补充（有频率限制），客户端优先读按日期分片，不依赖缓存清除是否成功
+      # purge 仅作补充（有频率限制），客户端按最新 commit SHA 固定版本兜底
       - name: 清除 weather.json 的 jsDelivr 缓存
         run: |
           echo "purge CDN cache..."

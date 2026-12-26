@@ -70,24 +70,47 @@ function buildLeaders(cities, field, limit, ascending) {
 }
 
 function main() {
-  if (!fs.existsSync(DAILY_DIR)) {
-    console.log('暂无 daily/ 目录，跳过归档');
-    return;
-  }
-  const files = fs.readdirSync(DAILY_DIR)
-    .filter(function (f) { return /^weather-\d{8}\.json$/.test(f); })
-    .sort();
+  fs.mkdirSync(META_DIR, { recursive: true });
 
+  // 1) 载入已有年度元数据作为累加基线（增量更新，不重扫历史）
   const byYear = {};
   const seenDates = {};
+  if (fs.existsSync(META_DIR)) {
+    fs.readdirSync(META_DIR)
+      .filter(function (f) { return /^annual-\d{4}\.json$/.test(f); })
+      .forEach(function (f) {
+        const old = JSON.parse(fs.readFileSync(path.join(META_DIR, f), 'utf8'));
+        const year = String(old.year);
+        byYear[year] = {
+          dates: (old.recordedDates || []).slice(),
+          files: (old.snapshots || []).slice(),
+          cities: JSON.parse(JSON.stringify(old.cities || {}))
+        };
+        (old.recordedDates || []).forEach(function (d) { seenDates[d] = true; });
+      });
+  }
+
+  // 2) 数据来源：优先用当天 weather.json（不再生成按日全量快照）；
+  //    若存在历史 daily/ 分片，自动补录未记录的日期
+  const sources = [];
+  if (fs.existsSync(DAILY_DIR)) {
+    fs.readdirSync(DAILY_DIR)
+      .filter(function (f) { return /^weather-\d{8}\.json$/.test(f); })
+      .sort()
+      .forEach(function (f) { sources.push({ name: f, file: path.join(DAILY_DIR, f) }); });
+  }
+  const latest = path.join(__dirname, 'weather.json');
+  if (fs.existsSync(latest)) sources.push({ name: 'weather.json', file: latest });
+
   let skipped = 0;
 
-  files.forEach(function (file) {
+  sources.forEach(function (src) {
+    const file = src.name;
     let payload;
     try {
-      payload = JSON.parse(fs.readFileSync(path.join(DAILY_DIR, file), 'utf8'));
+      payload = JSON.parse(fs.readFileSync(src.file, 'utf8'));
     } catch (e) {
-      console.warn('跳过损坏快照:', file, e.message);
+      console.warn('跳过损坏数据:', file, e.message);
       return;
     }
     const compact = payload.date || file.slice(8, 16);
@@ -153,11 +176,12 @@ function main() {
     const summary = {
       year: year,
       updatedAt: new Date().toISOString(),
-      source: 'daily/weather-YYYYMMDD.json',
-      methodology: '每份快照仅统计 date === 快照日期 的当日实况，未来预报不重复计入；按 date 去重，可重复运行',
-      snapshotCount: bucket.files.length,
-      firstDate: bucket.dates[0],
-      lastDate: bucket.dates[bucket.dates.length - 1],
+      source: 'weather.json（每日增量）+ 历史 daily/ 补录',
+      methodology: '仅统计 date === 数据日期 的当日实况，未来预报不重复计入；按日期去重增量累积，可重复运行',
+      recordedCount: bucket.dates.length,
+      snapshotCount: bucket.dates.length, // 兼容旧字段名
+      firstDate: bucket.dates.slice().sort()[0],
+      lastDate: bucket.dates.slice().sort()[bucket.dates.length - 1],
       recordedDates: bucket.dates.slice().sort(),
       snapshots: bucket.files,
       cityCount: Object.keys(cities).length,
@@ -172,7 +196,7 @@ function main() {
     };
     const out = path.join(META_DIR, 'annual-' + year + '.json');
     fs.writeFileSync(out, JSON.stringify(summary));
-    console.log('已写出 ' + out + '：' + bucket.files.length + ' 天 / ' + summary.cityCount + ' 城');
+    console.log('已写出 ' + out + '：累计 ' + bucket.dates.length + ' 天 / ' + summary.cityCount + ' 城');
   });
   if (skipped) console.log('去重跳过重复日期快照 ' + skipped + ' 份');
 }
