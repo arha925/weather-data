@@ -29,11 +29,14 @@ jobs:
           mkdir -p daily
           cp weather.json "daily/weather-${TODAY}.json"
 
+      - name: 归档年度天气元数据
+        run: node archiveStats.js
+
       - name: 提交更新
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: 'chore: daily weather update'
-          file_pattern: 'weather.json daily/weather-*.json'
+          file_pattern: 'weather.json daily/weather-*.json meta/annual-*.json'
 
       # purge 仅作补充（有频率限制），客户端优先读按日期分片，不依赖缓存清除是否成功
       - name: 清除 weather.json 的 jsDelivr 缓存

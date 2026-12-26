@@ -7,8 +7,9 @@ GitHub 公开仓库 + jsDelivr CDN + GitHub Actions 定时生成。小程序只�
 
 1. GitHub Actions 每天 **北京时间 06:00**（UTC 22:00）运行 `fetchWeather.js`；
 2. 脚本用 Open-Meteo（CMA 模型，免费、无需 key）抓取 431 城天气 + 空气质量，生成 `weather.json`；
-3. Actions 把 `weather.json` 提交回仓库；
-4. 小程序通过 `https://cdn.jsdelivr.net/gh/arha925/weather-data@main/weather.json` 读取共享数据。
+3. Actions 把 `weather.json` 提交回仓库，并按日期留一份 `daily/weather-YYYYMMDD.json` 永久快照；
+4. `archiveStats.js` 扫描全部每日快照，把每城每天的实况累积进 `meta/annual-YYYY.json`（年度元数据）；
+5. 小程序通过 `https://cdn.jsdelivr.net/gh/arha925/weather-data@main/daily/weather-YYYYMMDD.json` 读取共享数据。
 
 - Open-Meteo 免费额度充足（日抓 ~862 次，远低于上限）；
 - jsDelivr 免费、全球 CDN、无带宽焦虑；
@@ -60,6 +61,21 @@ node fetchWeather.js weather.json
     }
   }
 }
+```
+
+## 年度元数据归档（年底全国天气报告用）
+
+每天 06:00 自动累积，永久保留在仓库里，不依赖小程序端：
+
+- `daily/weather-YYYYMMDD.json`：每天 431 城 × 16 天预报 + AQI 的完整快照（原始数据，可随时回溯）
+- `meta/annual-YYYY.json`：按年汇总的轻量元数据，含每城每天的晴 / 少云 / 雨 / 雪 / 雾 / 阴天数、AQI 均值、气温均值，以及 `leaders`（晴天最多、雨天最多、空气最好等榜单）
+
+统计口径：每份快照只取 `date === 快照日期` 的当日实况，未来 15 天预报不重复计入；按日期去重，脚本可重复运行。
+
+本地重建元数据：
+
+```bash
+node archiveStats.js
 ```
 
 ## 手动触发
