@@ -70,7 +70,7 @@ node fetchWeather.js weather.json
 - `weather.json`：当天最新 431 城 × 16 天预报 + AQI（唯一全量数据文件，每天覆盖）
 - `meta/annual-YYYY.json`：按年累计的轻量元数据，含每城每天的晴 / 少云 / 雨 / 雪 / 雾 / 阴天数、AQI 均值、气温均值，以及 `leaders`（晴天最多、雨天最多、空气最好等榜单）
 - `snapshots/YYYY-MM-DD.png`：每日《未来15天好天气城市推荐》海报，TOP5 与小程序排行榜「未来15天综合」同口径
-- `images/minicode.png`：小程序码占位图，拿到真实小程序码后直接替换此文件即可
+- `images/minicode.png`：「晴天出发」真实小程序码，每日推荐快照会自动带上
 
 统计口径：只取 `date === 数据日期` 的当日实况，未来 15 天预报不重复计入；按日期去重增量累积，脚本可重复运行。
 

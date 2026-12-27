@@ -3,7 +3,7 @@
  *
  * 输入 weather.json，输出 snapshots/YYYY-MM-DD.html（供 Chrome 渲染为 PNG）。
  * 榜单口径见 score.js，与小程序排行榜「未来15天综合」完全一致。
- * 小程序码占位：images/minicode.png，拿到真实小程序码后直接替换该图即可。
+ * 小程序码：images/minicode.png（已替换为「晴天出发」真实小程序码）。
  */
 const fs = require('fs');
 const path = require('path');
